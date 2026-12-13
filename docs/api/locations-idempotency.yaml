@@ -26,6 +26,15 @@ info:
        verbatim with `Idempotency-Replayed: true`.
     5. **No error poisoning:** `4xx` and `5xx` responses are never cached; failed executions
        release the lock immediately so retries after backoff succeed.
+    6. **Lock ownership:** every in-flight lock carries a random owner token. Only the request
+       that holds the token can store its response, renew or release the lock, so a slow request
+       whose lock lapsed cannot overwrite the record of the retry that took over.
+    7. **Lock renewal:** while the handler runs, the lock is renewed every `lock_ttl / 3`
+       seconds, so handlers slower than the lock lifetime (default 30 s) still reject concurrent
+       duplicates with `409` instead of running a second time.
+    8. **Query-aware scope:** the query string is part of the scope. The same key on
+       `POST /reports?dry_run=true` and `POST /reports?dry_run=false` are different operations;
+       parameter order does not matter.
   license:
     name: MIT
     identifier: MIT

@@ -21,6 +21,7 @@ from app.idempotency import (
     InMemoryIdempotencyStore,
     RedisIdempotencyStore,
 )
+from tests.fake_redis import FakeAsyncRedis
 
 
 class ReportPayload(BaseModel):
@@ -35,35 +36,6 @@ def _fake_jwt(tenant_id: str = "yaounde-1", sub: str = "agent-01") -> str:
     claims = json.dumps({"tenant_id": tenant_id, "sub": sub}).encode("utf-8")
     payload = base64.urlsafe_b64encode(claims).decode("ascii").rstrip("=")
     return f"{header}.{payload}.sig"
-
-
-class FakeAsyncRedis:
-    """Minimal async Redis test double implementing SET NX EX, GET, and DELETE."""
-
-    def __init__(self) -> None:
-        self.data: dict[str, str] = {}
-        self.ttls: dict[str, int | None] = {}
-
-    async def set(
-        self, name: str, value: str, *, nx: bool = False, ex: int | None = None
-    ) -> bool | None:
-        if nx and name in self.data:
-            return None
-        self.data[name] = value
-        self.ttls[name] = ex
-        return True
-
-    async def get(self, name: str) -> str | None:
-        return self.data.get(name)
-
-    async def delete(self, *names: str) -> int:
-        removed = 0
-        for key in names:
-            if key in self.data:
-                del self.data[key]
-                self.ttls.pop(key, None)
-                removed += 1
-        return removed
 
 
 def _build_app(
