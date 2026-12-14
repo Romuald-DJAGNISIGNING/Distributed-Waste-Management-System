@@ -311,3 +311,67 @@ def test_unreadable_redis_record_is_replaced_instead_of_failing_with_500(garbage
         assert replay.headers[REPLAYED_HEADER] == "true"
 
     asyncio.run(_run())
+
+
+# --- key encoding ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (("a:b", "c", "/reports"), ("a", "b:c", "/reports")),
+        (("a", "b", "/x:y"), ("a", "b:/x", "y")),
+        (("t%3A1", "c", "/reports"), ("t:1", "c", "/reports")),
+    ],
+)
+def test_tenant_actor_and_path_cannot_be_shifted_across_the_separator(
+    first: tuple[str, str, str], second: tuple[str, str, str]
+) -> None:
+    def key(parts: tuple[str, str, str]) -> str:
+        return build_storage_key(
+            tenant_id=parts[0],
+            actor_id=parts[1],
+            method="POST",
+            path=parts[2],
+            idempotency_key="same-client-key",
+        )
+
+    assert key(first) != key(second)
+
+
+def test_colliding_looking_tenants_do_not_replay_each_others_response() -> None:
+    async def _run() -> None:
+        created: list[str] = []
+
+        def scope(request: Request) -> tuple[str, str]:
+            tenant, _, actor = request.headers["x-test-scope"].partition("|")
+            return tenant, actor
+
+        app = FastAPI()
+        app.add_middleware(
+            IdempotencyMiddleware, store=InMemoryIdempotencyStore(), scope_resolver=scope
+        )
+
+        @app.post("/reports", status_code=201)
+        async def create_report() -> dict[str, str]:
+            report_id = str(uuid4())
+            created.append(report_id)
+            return {"id": report_id}
+
+        base = {IDEMPOTENCY_HEADER: "shared-key"}
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            first = await client.post(
+                "/reports", json=BODY, headers={**base, "X-Test-Scope": "a:b|c"}
+            )
+            second = await client.post(
+                "/reports", json=BODY, headers={**base, "X-Test-Scope": "a|b:c"}
+            )
+
+        assert first.headers[REPLAYED_HEADER] == "false"
+        assert second.headers[REPLAYED_HEADER] == "false"
+        assert first.json()["id"] != second.json()["id"]
+        assert len(created) == 2
+
+    asyncio.run(_run())

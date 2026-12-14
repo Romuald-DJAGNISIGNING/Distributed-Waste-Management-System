@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
@@ -163,12 +163,17 @@ def build_storage_key(
 
     The query string is part of the scope because two requests to the same path with
     different parameters are different operations, even when the client reuses a key.
+
+    Fields are joined with ":", so tenant, actor and path are percent-encoded first. Without
+    that, tenant "a:b" with actor "c" and tenant "a" with actor "b:c" would build the same key
+    and one tenant could replay the other's stored response.
     """
     key_digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
     normalized = normalize_query(query)
     query_part = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16] if normalized else "-"
+    tenant, actor, safe_path = (quote(v, safe="") for v in (tenant_id, actor_id, path))
     return (
-        f"dwms:idempotency:{tenant_id}:{actor_id}:{method.upper()}:{path}:{query_part}:{key_digest}"
+        f"dwms:idempotency:{tenant}:{actor}:{method.upper()}:{safe_path}:{query_part}:{key_digest}"
     )
 
 
